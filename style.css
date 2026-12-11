@@ -766,6 +766,120 @@ body {
   display: none !important;
 }
 
+.btn-sm {
+  padding: 6px 10px;
+  font-size: 0.8rem;
+}
+
+.puzzle-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-color: rgba(99, 102, 241, 0.4);
+}
+
+.puzzle-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.78rem;
+}
+
+.puzzle-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.2);
+  color: #c7d2fe;
+  font-weight: 600;
+}
+
+.puzzle-streak {
+  color: #fbbf24;
+  font-weight: 700;
+}
+
+.puzzle-title {
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  margin-bottom: 10px;
+  cursor: pointer;
+}
+
+.checkbox-row input {
+  accent-color: var(--accent);
+}
+
+.stats-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+#stats-text {
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.eval-graph-wrap {
+  width: 100%;
+  height: 54px;
+  background: #1a1f2c;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.eval-graph {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: pointer;
+}
+
+.nav-btn-wide {
+  width: auto;
+  padding: 0 7px;
+  font-weight: 600;
+}
+
+.q-badge {
+  font-size: 0.7rem;
+  font-weight: 800;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 4px;
+}
+
+.q-blunder {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+
+.q-inacc {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fcd34d;
+}
+
+.q-best {
+  background: rgba(34, 197, 94, 0.22);
+  color: #86efac;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .eval-fill,
   .piece {

@@ -13,16 +13,22 @@ import {
 import { chooseBestMove, evaluatePosition } from './chess-ai.js';
 import { getPieceSVG } from './pieces.js';
 import { detectOpeningName, pickBookMoveSAN } from './openings.js';
+import { PUZZLES } from './puzzles.js';
 
 const FILES = 'abcdefgh';
 const RANKS = '87654321';
 const PIECE_POINTS = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+
 const THEME_STORAGE_KEY = 'chess_ai_board_theme';
+const AUTO_QUEEN_KEY = 'chess_ai_auto_queen';
+const SAVED_GAME_KEY = 'chess_ai_saved_game';
+const STATS_KEY = 'chess_ai_stats';
+const PUZZLE_STREAK_KEY = 'chess_ai_puzzle_streak';
 
 class ChessApp {
   constructor() {
     this.engine = new ChessEngine();
-    this.mode = 'ai'; // 'ai' | 'local'
+    this.mode = 'ai'; // 'ai' | 'local' | 'puzzle'
     this.difficulty = 'medium';
     this.humanColor = WHITE;
     this.flipped = false;
@@ -31,6 +37,7 @@ class ChessApp {
     this.pendingPromotion = null;
     this.soundEnabled = true;
     this.showEval = true;
+    this.autoQueen = false;
     this.currentEval = { scoreCp: 0, mateIn: null };
     this.evalRequestId = 0;
     this.aiThinking = false;
@@ -39,28 +46,44 @@ class ChessApp {
     this.pendingAnimations = [];
     this._suppressNextAnim = false;
 
-    // New features state
     this.premove = null;
     this.hintArrow = null;
     this.userArrows = [];
     this.userHighlights = new Set();
     this._rightDragStart = null;
-    this.reviewPly = null; // null = live
+    this.reviewPly = null;
 
-    // Clocks state
+    // Analysis & Eval Graph
+    this.evalHistory = [{ scoreCp: 0, mateIn: null }];
+    this.moveQualities = []; // 'blunder' | 'inacc' | 'best' | null
+
+    // Match termination states
     this.timeControl = 'none';
     this.clocks = { w: 0, b: 0 };
     this.incrementMs = 0;
     this.clockInterval = null;
     this.lastClockTick = null;
     this.timeoutWinner = null;
+    this.resignedBy = null;
+    this.drawAgreed = false;
+    this.statusFlash = null;
+    this.resultRecorded = false;
+
+    // Puzzles
+    this.puzzleIndex = 0;
+    this.puzzleStep = 0;
+    this.puzzleSolved = false;
+    this.puzzleStreak = 0;
+
+    // Stats
+    this.stats = { w: 0, d: 0, l: 0 };
 
     this.worker = null;
     this._initWorker();
     this._bindElements();
-    this._loadSavedTheme();
+    this._loadPreferences();
     this._bindEvents();
-    this._resetClocks();
+    this._restoreSavedGame();
     this.render();
     this._requestEval();
   }
@@ -84,6 +107,10 @@ class ChessApp {
             if (id !== this.evalRequestId) return;
             if (evaluation) {
               this.currentEval = evaluation;
+              if (!this._isReviewing() && this.mode !== 'puzzle') {
+                this.evalHistory[this.engine.history.length] = evaluation;
+                this._renderEvalGraph();
+              }
               this._renderEvalBar();
             }
             return;
@@ -149,12 +176,26 @@ class ChessApp {
     this.selectColor = document.getElementById('select-color');
     this.selectTime = document.getElementById('select-time');
     this.selectTheme = document.getElementById('select-theme');
+    this.toggleAutoQueen = document.getElementById('toggle-auto-queen');
     this.aiOptionsGroup = document.getElementById('ai-options-group');
     this.colorOptionsGroup = document.getElementById('color-options-group');
+    this.matchActionsRow = document.getElementById('match-actions-row');
+
+    this.puzzleBanner = document.getElementById('puzzle-banner');
+    this.puzzleDiff = document.getElementById('puzzle-diff');
+    this.puzzleStreakEl = document.getElementById('puzzle-streak');
+    this.puzzleTitleEl = document.getElementById('puzzle-title');
+    this.btnNextPuzzle = document.getElementById('btn-next-puzzle');
+
+    this.statsText = document.getElementById('stats-text');
+    this.evalGraph = document.getElementById('eval-graph');
+    this.btnAnalyze = document.getElementById('btn-analyze');
 
     this.btnNewGame = document.getElementById('btn-new-game');
     this.btnUndo = document.getElementById('btn-undo');
     this.btnUndoTop = document.getElementById('btn-undo-top');
+    this.btnResign = document.getElementById('btn-resign');
+    this.btnDraw = document.getElementById('btn-draw');
     this.btnHint = document.getElementById('btn-hint');
     this.btnFlip = document.getElementById('btn-flip');
     this.btnSound = document.getElementById('btn-sound');
@@ -171,15 +212,112 @@ class ChessApp {
     this.btnReturnLive = document.getElementById('btn-return-live');
   }
 
-  _loadSavedTheme() {
+  _loadPreferences() {
     try {
-      const saved = localStorage.getItem(THEME_STORAGE_KEY);
-      if (saved && ['slate', 'wood', 'emerald'].includes(saved)) {
-        this.selectTheme.value = saved;
-        this._applyTheme(saved);
+      const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
+      if (savedTheme && ['slate', 'wood', 'emerald'].includes(savedTheme)) {
+        this.selectTheme.value = savedTheme;
+        this._applyTheme(savedTheme);
       }
+      this.autoQueen = localStorage.getItem(AUTO_QUEEN_KEY) === 'true';
+      this.toggleAutoQueen.checked = this.autoQueen;
+
+      const rawStats = localStorage.getItem(STATS_KEY);
+      if (rawStats) {
+        const parsed = JSON.parse(rawStats);
+        if (typeof parsed.w === 'number') this.stats = parsed;
+      }
+
+      const streak = parseInt(localStorage.getItem(PUZZLE_STREAK_KEY) || '0', 10);
+      if (!Number.isNaN(streak)) this.puzzleStreak = streak;
     } catch {
       // Ignore storage restrictions
+    }
+  }
+
+  _saveStats() {
+    try {
+      localStorage.setItem(STATS_KEY, JSON.stringify(this.stats));
+    } catch {
+      // Ignore
+    }
+  }
+
+  _saveGame() {
+    if (this.mode === 'puzzle') return;
+    try {
+      const payload = {
+        mode: this.mode,
+        difficulty: this.difficulty,
+        humanColor: this.humanColor,
+        timeControl: this.timeControl,
+        clocks: this.clocks,
+        resignedBy: this.resignedBy,
+        drawAgreed: this.drawAgreed,
+        timeoutWinner: this.timeoutWinner,
+        resultRecorded: this.resultRecorded,
+        moves: this.engine.history.map(h => ({
+          fromR: h.move.fromR,
+          fromC: h.move.fromC,
+          toR: h.move.toR,
+          toC: h.move.toC,
+          promotion: h.move.promotion || null
+        }))
+      };
+      localStorage.setItem(SAVED_GAME_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore
+    }
+  }
+
+  _restoreSavedGame() {
+    try {
+      const raw = localStorage.getItem(SAVED_GAME_KEY);
+      if (!raw) {
+        this._resetClocks();
+        return;
+      }
+      const data = JSON.parse(raw);
+      if (!data || !Array.isArray(data.moves) || data.moves.length === 0) {
+        this._resetClocks();
+        return;
+      }
+
+      this.mode = data.mode === 'local' ? 'local' : 'ai';
+      this.difficulty = ['easy', 'medium', 'hard', 'master'].includes(data.difficulty)
+        ? data.difficulty
+        : 'medium';
+      this.humanColor = data.humanColor === BLACK ? BLACK : WHITE;
+      this.flipped = this.mode === 'ai' && this.humanColor === BLACK;
+      this.timeControl = data.timeControl || 'none';
+
+      this.selectMode.value = this.mode;
+      this.selectDifficulty.value = this.difficulty;
+      this.selectColor.value = this.humanColor;
+      this.selectTime.value = this.timeControl;
+      this._syncModeVisibility();
+
+      this._resetClocks();
+      if (data.clocks && this.timeControl !== 'none') {
+        this.clocks = data.clocks;
+      }
+
+      this.engine = new ChessEngine();
+      for (const m of data.moves) {
+        this.engine.makeMove(m);
+      }
+      this.resignedBy = data.resignedBy || null;
+      this.drawAgreed = Boolean(data.drawAgreed);
+      this.timeoutWinner = data.timeoutWinner || null;
+      this.resultRecorded = Boolean(data.resultRecorded);
+
+      if (this.timeControl !== 'none' && !this._isGameOver()) {
+        this._startClock();
+      }
+      this._maybeTriggerAI();
+    } catch {
+      this.engine = new ChessEngine();
+      this._resetClocks();
     }
   }
 
@@ -192,21 +330,33 @@ class ChessApp {
     try {
       localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
-      // Ignore storage restrictions
+      // Ignore
     }
+  }
+
+  _syncModeVisibility() {
+    const isAI = this.mode === 'ai';
+    const isPuzzle = this.mode === 'puzzle';
+    this.aiOptionsGroup.classList.toggle('hidden', !isAI);
+    this.colorOptionsGroup.classList.toggle('hidden', !isAI);
+    this.puzzleBanner.classList.toggle('hidden', !isPuzzle);
+    this.matchActionsRow.classList.toggle('hidden', isPuzzle);
   }
 
   _bindEvents() {
     this.selectMode.addEventListener('change', () => {
       this.mode = this.selectMode.value;
-      const isAI = this.mode === 'ai';
-      this.aiOptionsGroup.classList.toggle('hidden', !isAI);
-      this.colorOptionsGroup.classList.toggle('hidden', !isAI);
-      this.newGame();
+      this._syncModeVisibility();
+      if (this.mode === 'puzzle') {
+        this._loadPuzzle(this.puzzleIndex);
+      } else {
+        this.newGame();
+      }
     });
 
     this.selectDifficulty.addEventListener('change', () => {
       this.difficulty = this.selectDifficulty.value;
+      this._saveGame();
     });
 
     this.selectColor.addEventListener('change', () => {
@@ -224,10 +374,34 @@ class ChessApp {
       this._applyTheme(this.selectTheme.value);
     });
 
-    this.btnNewGame.addEventListener('click', () => this.newGame());
+    this.toggleAutoQueen.addEventListener('change', () => {
+      this.autoQueen = this.toggleAutoQueen.checked;
+      try {
+        localStorage.setItem(AUTO_QUEEN_KEY, String(this.autoQueen));
+      } catch {
+        // Ignore
+      }
+    });
+
+    this.btnNewGame.addEventListener('click', () => {
+      if (this.mode === 'puzzle') {
+        this._loadPuzzle(this.puzzleIndex);
+      } else {
+        this.newGame();
+      }
+    });
+
+    this.btnNextPuzzle.addEventListener('click', () => {
+      this.puzzleIndex = (this.puzzleIndex + 1) % PUZZLES.length;
+      this._loadPuzzle(this.puzzleIndex);
+    });
+
     this.btnUndo.addEventListener('click', () => this.undo());
     this.btnUndoTop.addEventListener('click', () => this.undo());
+    this.btnResign.addEventListener('click', () => this.resign());
+    this.btnDraw.addEventListener('click', () => this.offerDraw());
     this.btnHint.addEventListener('click', () => this.requestHint());
+    this.btnAnalyze.addEventListener('click', () => this.analyzeGame());
     this.btnFlip.addEventListener('click', () => {
       this.flipped = !this.flipped;
       this.render();
@@ -250,6 +424,15 @@ class ChessApp {
     this.btnNavLive.addEventListener('click', () => this.setReviewPly(null));
     this.btnReturnLive.addEventListener('click', () => this.setReviewPly(null));
 
+    this.evalGraph.addEventListener('click', (e) => {
+      const total = this.engine.history.length;
+      if (total === 0) return;
+      const rect = this.evalGraph.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const ply = Math.round(ratio * total);
+      this.setReviewPly(ply >= total ? null : ply);
+    });
+
     // Right-click analysis arrows & highlights on board
     this.boardEl.addEventListener('contextmenu', (e) => e.preventDefault());
     this.boardEl.addEventListener('mousedown', (e) => {
@@ -271,21 +454,15 @@ class ChessApp {
 
         if (start.r === end.r && start.c === end.c) {
           const key = `${end.r},${end.c}`;
-          if (this.userHighlights.has(key)) {
-            this.userHighlights.delete(key);
-          } else {
-            this.userHighlights.add(key);
-          }
+          if (this.userHighlights.has(key)) this.userHighlights.delete(key);
+          else this.userHighlights.add(key);
           this.render();
         } else {
           const idx = this.userArrows.findIndex(
             a => a.fromR === start.r && a.fromC === start.c && a.toR === end.r && a.toC === end.c
           );
-          if (idx >= 0) {
-            this.userArrows.splice(idx, 1);
-          } else {
-            this.userArrows.push({ fromR: start.r, fromC: start.c, toR: end.r, toC: end.c });
-          }
+          if (idx >= 0) this.userArrows.splice(idx, 1);
+          else this.userArrows.push({ fromR: start.r, fromC: start.c, toR: end.r, toC: end.c });
           this._renderArrows();
         }
       }
@@ -317,10 +494,37 @@ class ChessApp {
     });
   }
 
+  _loadPuzzle(index) {
+    const puzzle = PUZZLES[index % PUZZLES.length];
+    this.aiRequestId++;
+    this.hintRequestId++;
+    this.aiThinking = false;
+    this._stopClock();
+
+    this.engine = new ChessEngine(puzzle.fen);
+    this.humanColor = this.engine.turn;
+    this.flipped = this.humanColor === BLACK;
+    this.puzzleStep = 0;
+    this.puzzleSolved = false;
+    this.selectedSquare = null;
+    this.legalMovesFromSelected = [];
+    this.premove = null;
+    this.hintArrow = null;
+    this.userArrows = [];
+    this.userHighlights.clear();
+    this.reviewPly = null;
+    this.statusFlash = null;
+    this.evalHistory = [evaluatePosition(puzzle.fen, 1)];
+    this.moveQualities = [];
+
+    this.render();
+    this._requestEval();
+  }
+
   _resetClocks() {
     this._stopClock();
     this.timeoutWinner = null;
-    if (this.timeControl === 'none') {
+    if (this.timeControl === 'none' || this.mode === 'puzzle') {
       this.clocks = { w: 0, b: 0 };
       this.incrementMs = 0;
       return;
@@ -332,7 +536,7 @@ class ChessApp {
   }
 
   _startClock() {
-    if (this.timeControl === 'none' || this.clockInterval || this._isGameOver()) return;
+    if (this.timeControl === 'none' || this.mode === 'puzzle' || this.clockInterval || this._isGameOver()) return;
     this.lastClockTick = performance.now();
     this.clockInterval = setInterval(() => {
       if (this._isGameOver()) {
@@ -352,6 +556,8 @@ class ChessApp {
         this.aiThinking = false;
         this.premove = null;
         this._playSound('gameover');
+        this._recordOutcomeIfNeeded();
+        this._saveGame();
         this.render();
       } else {
         this._renderClocks();
@@ -368,7 +574,123 @@ class ChessApp {
   }
 
   _isGameOver() {
-    return Boolean(this.timeoutWinner) || this.engine.getGameStatus().over;
+    if (this.mode === 'puzzle') return this.puzzleSolved;
+    return (
+      Boolean(this.timeoutWinner) ||
+      Boolean(this.resignedBy) ||
+      this.drawAgreed ||
+      this.engine.getGameStatus().over
+    );
+  }
+
+  _recordOutcomeIfNeeded() {
+    if (this.resultRecorded || this.mode !== 'ai') return;
+    let winner = null;
+    let isDraw = false;
+
+    if (this.timeoutWinner) {
+      winner = this.timeoutWinner;
+    } else if (this.resignedBy) {
+      winner = oppositeColor(this.resignedBy);
+    } else if (this.drawAgreed) {
+      isDraw = true;
+    } else {
+      const status = this.engine.getGameStatus();
+      if (!status.over) return;
+      if (status.winner) winner = status.winner;
+      else isDraw = true;
+    }
+
+    this.resultRecorded = true;
+    if (isDraw) {
+      this.stats.d++;
+    } else if (winner === this.humanColor) {
+      this.stats.w++;
+    } else {
+      this.stats.l++;
+    }
+    this._saveStats();
+  }
+
+  resign() {
+    if (this.mode === 'puzzle' || this._isGameOver()) return;
+    this.aiRequestId++;
+    this.aiThinking = false;
+    this.premove = null;
+    this._stopClock();
+    this.resignedBy = this.mode === 'ai' ? this.humanColor : this.engine.turn;
+    this._playSound('gameover');
+    this._recordOutcomeIfNeeded();
+    this._saveGame();
+    this.render();
+  }
+
+  offerDraw() {
+    if (this.mode === 'puzzle' || this._isGameOver()) return;
+    if (this.mode === 'local') {
+      this._stopClock();
+      this.drawAgreed = true;
+      this._playSound('gameover');
+      this._saveGame();
+      this.render();
+      return;
+    }
+
+    // In AI mode: AI accepts if it isn't clearly winning
+    const ev = evaluatePosition(this.engine.toFEN(), 1);
+    const aiColor = oppositeColor(this.humanColor);
+    const aiScore = aiColor === WHITE ? ev.scoreCp : -ev.scoreCp;
+    if (aiScore <= 50 || this.engine.halfmoveClock >= 30) {
+      this.aiRequestId++;
+      this.aiThinking = false;
+      this._stopClock();
+      this.drawAgreed = true;
+      this._playSound('gameover');
+      this._recordOutcomeIfNeeded();
+      this._saveGame();
+      this.render();
+    } else {
+      this.statusFlash = 'La IA rechazó la oferta de tablas';
+      this.render();
+      setTimeout(() => {
+        this.statusFlash = null;
+        this._renderStatus();
+      }, 2200);
+    }
+  }
+
+  analyzeGame() {
+    if (this.engine.history.length === 0 || this.mode === 'puzzle') return;
+    const temp = new ChessEngine();
+    this.evalHistory = [evaluatePosition(temp.toFEN(), 1)];
+    this.moveQualities = [];
+
+    for (let i = 0; i < this.engine.history.length; i++) {
+      const rec = this.engine.history[i];
+      const prevEval = this.evalHistory[i];
+      temp.makeMove(rec.move);
+      const nextEval = evaluatePosition(temp.toFEN(), 1);
+      this.evalHistory.push(nextEval);
+
+      // Compute centipawn loss from the moving player's perspective
+      const mover = rec.turn;
+      const beforeMover = mover === WHITE ? prevEval.scoreCp : -prevEval.scoreCp;
+      const afterMover = mover === WHITE ? nextEval.scoreCp : -nextEval.scoreCp;
+      const cpLoss = Math.max(0, beforeMover - afterMover);
+
+      if (cpLoss >= 200) {
+        this.moveQualities.push('blunder');
+      } else if (cpLoss >= 90) {
+        this.moveQualities.push('inacc');
+      } else if (cpLoss <= 10 && Math.abs(beforeMover) < 5000) {
+        this.moveQualities.push('best');
+      } else {
+        this.moveQualities.push(null);
+      }
+    }
+
+    this._renderEvalGraph();
+    this._renderHistory();
   }
 
   _isReviewing() {
@@ -377,7 +699,8 @@ class ChessApp {
 
   _getDisplayEngine() {
     if (!this._isReviewing()) return this.engine;
-    const temp = new ChessEngine();
+    const baseFEN = this.mode === 'puzzle' ? PUZZLES[this.puzzleIndex].fen : undefined;
+    const temp = new ChessEngine(baseFEN);
     for (let i = 0; i < this.reviewPly; i++) {
       temp.makeMove(this.engine.history[i].move);
     }
@@ -419,15 +742,22 @@ class ChessApp {
     this.userArrows = [];
     this.userHighlights.clear();
     this.reviewPly = null;
+    this.resignedBy = null;
+    this.drawAgreed = false;
+    this.statusFlash = null;
+    this.resultRecorded = false;
+    this.evalHistory = [{ scoreCp: 0, mateIn: null }];
+    this.moveQualities = [];
     this.promoModal.classList.add('hidden');
     this._resetClocks();
+    this._saveGame();
     this.render();
     this._requestEval();
     this._maybeTriggerAI();
   }
 
   _canUndo() {
-    if (this.pendingPromotion) return false;
+    if (this.pendingPromotion || this.mode === 'puzzle') return false;
     if (this.mode === 'ai' && this.humanColor === BLACK) {
       return this.engine.history.length >= 2;
     }
@@ -441,6 +771,8 @@ class ChessApp {
     this.hintRequestId++;
     this.aiThinking = false;
     this.timeoutWinner = null;
+    this.resignedBy = null;
+    this.drawAgreed = false;
     this.premove = null;
     this.hintArrow = null;
     this.reviewPly = null;
@@ -457,6 +789,9 @@ class ChessApp {
       lastUndone = this.engine.undoMove();
     }
 
+    this.evalHistory = this.evalHistory.slice(0, this.engine.history.length + 1);
+    this.moveQualities = this.moveQualities.slice(0, this.engine.history.length);
+
     if (lastUndone) {
       const m = lastUndone.move;
       this.pendingAnimations = [{ fromR: m.toR, fromC: m.toC, toR: m.fromR, toC: m.fromC }];
@@ -468,6 +803,7 @@ class ChessApp {
 
     this.selectedSquare = null;
     this.legalMovesFromSelected = [];
+    this._saveGame();
     this.render();
     this._requestEval();
     this._maybeTriggerAI();
@@ -475,6 +811,18 @@ class ChessApp {
 
   requestHint() {
     if (this._isGameOver() || this._isReviewing()) return;
+
+    if (this.mode === 'puzzle') {
+      const puzzle = PUZZLES[this.puzzleIndex];
+      const uci = puzzle.solution[this.puzzleStep];
+      if (!uci) return;
+      const from = squareToCoords(uci.slice(0, 2));
+      const to = squareToCoords(uci.slice(2, 4));
+      this.hintArrow = { fromR: from.r, fromC: from.c, toR: to.r, toC: to.c };
+      this._renderArrows();
+      return;
+    }
+
     if (this.mode === 'ai' && this.engine.turn !== this.humanColor) return;
 
     const reqId = ++this.hintRequestId;
@@ -515,7 +863,6 @@ class ChessApp {
     const reqId = ++this.aiRequestId;
     const fen = this.engine.toFEN();
 
-    // Check opening book for fast, varied openings (first 10 plies)
     if (this.engine.history.length < 10) {
       const sanList = this.engine.history.map(h => h.san);
       const bookSAN = pickBookMoveSAN(sanList);
@@ -587,7 +934,7 @@ class ChessApp {
         ctx.resume().catch(() => {});
       }
     } catch {
-      // Ignore audio errors
+      // Ignore
     }
   }
 
@@ -654,6 +1001,19 @@ class ChessApp {
           osc.start(t);
           osc.stop(t + 0.34);
         });
+      } else if (type === 'wrong') {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(160, now);
+        osc.frequency.exponentialRampToValueAtTime(110, now + 0.16);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(0.22, now + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.18);
       } else if (type === 'check') {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
@@ -678,11 +1038,15 @@ class ChessApp {
         this._playWoodTap(ctx, now, 240, 85, 0.085, 0.45);
       }
     } catch {
-      // Ignore audio errors on restricted browsers
+      // Ignore
     }
   }
 
   _executeMove(move) {
+    if (this.mode === 'puzzle') {
+      return this._executePuzzleMove(move);
+    }
+
     const movingColor = this.engine.turn;
     const record = this.engine.makeMove(move);
     if (!record) return false;
@@ -693,6 +1057,7 @@ class ChessApp {
     this.userArrows = [];
     this.userHighlights.clear();
     this.reviewPly = null;
+    this.statusFlash = null;
 
     if (this.timeControl !== 'none') {
       if (this.engine.history.length === 1) {
@@ -717,6 +1082,7 @@ class ChessApp {
     if (status.over) {
       this._stopClock();
       this._playSound('gameover');
+      this._recordOutcomeIfNeeded();
     } else if (this.engine.isInCheck(this.engine.turn)) {
       this._playSound('check');
     } else if (move.promotion) {
@@ -729,14 +1095,90 @@ class ChessApp {
       this._playSound('move');
     }
 
+    this._saveGame();
     this._requestEval();
+    return true;
+  }
+
+  _executePuzzleMove(move) {
+    const puzzle = PUZZLES[this.puzzleIndex];
+    const expectedUci = puzzle.solution[this.puzzleStep];
+    const playedUci =
+      coordsToSquare(move.fromR, move.fromC) +
+      coordsToSquare(move.toR, move.toC) +
+      (move.promotion || '');
+
+    if (playedUci !== expectedUci) {
+      this._playSound('wrong');
+      this.selectedSquare = null;
+      this.legalMovesFromSelected = [];
+      this.statusFlash = 'Jugada incorrecta — intenta de nuevo';
+      this.render();
+      setTimeout(() => {
+        this.statusFlash = null;
+        this._renderStatus();
+      }, 1800);
+      return false;
+    }
+
+    const record = this.engine.makeMove(move);
+    if (!record) return false;
+
+    this.selectedSquare = null;
+    this.legalMovesFromSelected = [];
+    this.hintArrow = null;
+    this.statusFlash = null;
+    this.puzzleStep++;
+
+    if (!this._suppressNextAnim) {
+      this.pendingAnimations = [
+        { fromR: move.fromR, fromC: move.fromC, toR: move.toR, toC: move.toC }
+      ];
+    }
+    this._suppressNextAnim = false;
+
+    if (this.puzzleStep >= puzzle.solution.length) {
+      this.puzzleSolved = true;
+      this.puzzleStreak++;
+      try {
+        localStorage.setItem(PUZZLE_STREAK_KEY, String(this.puzzleStreak));
+      } catch {
+        // Ignore
+      }
+      this._playSound('gameover');
+      this._requestEval();
+      return true;
+    }
+
+    this._playSound(record.captured ? 'capture' : 'move');
+    this._requestEval();
+
+    // Auto-play opponent's forced reply
+    const replyUci = puzzle.solution[this.puzzleStep];
+    if (replyUci) {
+      setTimeout(() => {
+        if (this.mode !== 'puzzle') return;
+        const from = squareToCoords(replyUci.slice(0, 2));
+        const to = squareToCoords(replyUci.slice(2, 4));
+        const promo = replyUci[4] || undefined;
+        const replyMove = { fromR: from.r, fromC: from.c, toR: to.r, toC: to.c, promotion: promo };
+        const repRec = this.engine.makeMove(replyMove);
+        if (repRec) {
+          this.puzzleStep++;
+          this.pendingAnimations = [{ fromR: from.r, fromC: from.c, toR: to.r, toC: to.c }];
+          this._playSound(repRec.captured ? 'capture' : 'move');
+          this.render();
+          this._requestEval();
+        }
+      }, 280);
+    }
+
     return true;
   }
 
   _handleSquareClick(r, c) {
     if (this.pendingPromotion || this._isGameOver()) return;
 
-    // Clear right-click annotations on left click
     if (this.userArrows.length > 0 || this.userHighlights.size > 0) {
       this.userArrows = [];
       this.userHighlights.clear();
@@ -750,7 +1192,6 @@ class ChessApp {
     const sq = coordsToSquare(r, c);
     const clickedPiece = this.engine.board[r][c];
 
-    // Premove handling while AI is thinking
     if (!this._isHumanTurn() && this.mode === 'ai') {
       if (this.selectedSquare) {
         const from = squareToCoords(this.selectedSquare);
@@ -784,6 +1225,14 @@ class ChessApp {
 
       if (matchingMoves.length > 0) {
         if (matchingMoves.length > 1 && matchingMoves[0].promotion) {
+          if (this.autoQueen) {
+            const queenMove = matchingMoves.find(m => m.promotion === QUEEN) || matchingMoves[0];
+            if (this._executeMove(queenMove)) {
+              this.render();
+              this._maybeTriggerAI();
+            }
+            return;
+          }
           this._openPromotionModal(matchingMoves);
           return;
         }
@@ -844,7 +1293,10 @@ class ChessApp {
     this._renderPlayerBars();
     this._renderClocks();
     this._renderStatus();
+    this._renderPuzzleBanner();
+    this._renderStats();
     this._renderOpening();
+    this._renderEvalGraph();
     this._renderHistory();
     this._renderEvalBar();
 
@@ -853,6 +1305,21 @@ class ChessApp {
     this.btnUndoTop.disabled = undoDisabled;
     this.btnHint.disabled =
       this._isGameOver() || this._isReviewing() || (this.mode === 'ai' && this.engine.turn !== this.humanColor);
+    const matchOverOrEmpty = this._isGameOver() || this.engine.history.length === 0;
+    this.btnResign.disabled = this._isGameOver();
+    this.btnDraw.disabled = matchOverOrEmpty;
+  }
+
+  _renderPuzzleBanner() {
+    if (this.mode !== 'puzzle') return;
+    const puzzle = PUZZLES[this.puzzleIndex];
+    this.puzzleDiff.textContent = puzzle.difficulty;
+    this.puzzleStreakEl.textContent = `🔥 Racha: ${this.puzzleStreak}`;
+    this.puzzleTitleEl.textContent = puzzle.title;
+  }
+
+  _renderStats() {
+    this.statsText.textContent = `${this.stats.w}V · ${this.stats.d}E · ${this.stats.l}D`;
   }
 
   _toggleEvalBar() {
@@ -878,7 +1345,12 @@ class ChessApp {
     } else {
       setTimeout(() => {
         if (reqId !== this.evalRequestId) return;
-        this.currentEval = evaluatePosition(fen, 2);
+        const ev = evaluatePosition(fen, 2);
+        this.currentEval = ev;
+        if (!this._isReviewing() && this.mode !== 'puzzle') {
+          this.evalHistory[this.engine.history.length] = ev;
+          this._renderEvalGraph();
+        }
         this._renderEvalBar();
       }, 10);
     }
@@ -906,6 +1378,38 @@ class ChessApp {
     this.evalBar.classList.toggle('flipped', this.flipped);
     this.evalBar.classList.toggle('black-adv', scoreCp < 0);
     this.evalBar.setAttribute('aria-valuenow', (scoreCp / 100).toFixed(1));
+  }
+
+  _renderEvalGraph() {
+    if (!this.evalGraph) return;
+    const total = this.engine.history.length;
+    if (total === 0 || this.mode === 'puzzle') {
+      this.evalGraph.innerHTML =
+        '<line x1="0" y1="27" x2="300" y2="27" stroke="#334155" stroke-width="1" stroke-dasharray="3 3" />';
+      return;
+    }
+
+    const points = [];
+    for (let i = 0; i <= total; i++) {
+      const ev = this.evalHistory[i] || { scoreCp: 0, mateIn: null };
+      const norm =
+        ev.mateIn !== null
+          ? ev.scoreCp >= 0 ? 1 : -1
+          : 2 / (1 + Math.exp(-0.0038 * ev.scoreCp)) - 1;
+      const x = (i / total) * 300;
+      const y = 27 - norm * 23;
+      points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+    }
+
+    const activePly = this._isReviewing() ? this.reviewPly : total;
+    const markerX = ((activePly / total) * 300).toFixed(1);
+
+    const polyPoints = `0,27 ${points.join(' ')} 300,27`;
+    this.evalGraph.innerHTML =
+      `<line x1="0" y1="27" x2="300" y2="27" stroke="#334155" stroke-width="1" />` +
+      `<polygon points="${polyPoints}" fill="rgba(241, 245, 249, 0.2)" />` +
+      `<polyline points="${points.join(' ')}" fill="none" stroke="#a5b4fc" stroke-width="1.8" />` +
+      `<line x1="${markerX}" y1="0" x2="${markerX}" y2="54" stroke="#f59e0b" stroke-width="1.5" />`;
   }
 
   _renderBoard() {
@@ -1110,6 +1614,7 @@ class ChessApp {
     const labelFor = (color) => {
       const colorName = color === WHITE ? 'Blancas' : 'Negras';
       if (this.mode === 'local') return colorName;
+      if (this.mode === 'puzzle') return color === this.humanColor ? `${colorName} (Tú)` : colorName;
       return color === this.humanColor ? `${colorName} (Tú)` : `${colorName} (IA)`;
     };
 
@@ -1175,7 +1680,7 @@ class ChessApp {
   }
 
   _renderClocks() {
-    const show = this.timeControl !== 'none';
+    const show = this.timeControl !== 'none' && this.mode !== 'puzzle';
     this.topClock.classList.toggle('hidden', !show);
     this.bottomClock.classList.toggle('hidden', !show);
     if (!show) return;
@@ -1196,6 +1701,35 @@ class ChessApp {
 
   _renderStatus() {
     this.statusBanner.classList.remove('check', 'gameover');
+
+    if (this.statusFlash) {
+      this.statusBanner.classList.add('check');
+      this.statusText.textContent = this.statusFlash;
+      return;
+    }
+
+    if (this.mode === 'puzzle') {
+      if (this.puzzleSolved) {
+        this.statusText.textContent = '¡Puzzle resuelto! 🎉';
+      } else {
+        const turnLabel = this.engine.turn === WHITE ? 'Blancas' : 'Negras';
+        this.statusText.textContent = `Encuentra la mejor jugada (${turnLabel})`;
+      }
+      return;
+    }
+
+    if (this.resignedBy) {
+      this.statusBanner.classList.add('gameover');
+      const winner = oppositeColor(this.resignedBy) === WHITE ? 'Blancas' : 'Negras';
+      this.statusText.textContent = `Abandono — Ganan las ${winner}`;
+      return;
+    }
+
+    if (this.drawAgreed) {
+      this.statusBanner.classList.add('gameover');
+      this.statusText.textContent = 'Tablas por mutuo acuerdo';
+      return;
+    }
 
     if (this.timeoutWinner) {
       this.statusBanner.classList.add('gameover');
@@ -1231,9 +1765,20 @@ class ChessApp {
   }
 
   _renderOpening() {
+    if (this.mode === 'puzzle') {
+      this.openingNameEl.textContent = 'Entrenamiento Táctico';
+      return;
+    }
     const activePly = this._isReviewing() ? this.reviewPly : this.engine.history.length;
     const sanList = this.engine.history.slice(0, activePly).map(h => h.san);
     this.openingNameEl.textContent = detectOpeningName(sanList);
+  }
+
+  _qualityBadgeHTML(q) {
+    if (q === 'blunder') return '<span class="q-badge q-blunder" title="Error grave">??</span>';
+    if (q === 'inacc') return '<span class="q-badge q-inacc" title="Imprecisión">?!</span>';
+    if (q === 'best') return '<span class="q-badge q-best" title="Mejor jugada">!</span>';
+    return '';
   }
 
   _renderHistory() {
@@ -1244,6 +1789,7 @@ class ChessApp {
     this.moveCountEl.textContent = String(total);
     this.reviewBanner.classList.toggle('hidden', !this._isReviewing());
 
+    this.btnAnalyze.disabled = total === 0 || this.mode === 'puzzle';
     this.btnNavStart.disabled = total === 0 || currentPly === 0;
     this.btnNavPrev.disabled = total === 0 || currentPly === 0;
     this.btnNavNext.disabled = total === 0 || currentPly === total;
@@ -1266,7 +1812,7 @@ class ChessApp {
       whiteMove.className = 'move-cell clickable';
       if (i === total - 1 && !this._isReviewing()) whiteMove.classList.add('latest');
       if (this._isReviewing() && currentPly === whitePly) whiteMove.classList.add('reviewing');
-      whiteMove.textContent = history[i].san;
+      whiteMove.innerHTML = `${history[i].san}${this._qualityBadgeHTML(this.moveQualities[i])}`;
       whiteMove.addEventListener('click', () => this.setReviewPly(whitePly === total ? null : whitePly));
       this.moveHistoryEl.appendChild(whiteMove);
 
@@ -1276,7 +1822,7 @@ class ChessApp {
         blackMove.className = 'move-cell clickable';
         if (i + 1 === total - 1 && !this._isReviewing()) blackMove.classList.add('latest');
         if (this._isReviewing() && currentPly === blackPly) blackMove.classList.add('reviewing');
-        blackMove.textContent = history[i + 1].san;
+        blackMove.innerHTML = `${history[i + 1].san}${this._qualityBadgeHTML(this.moveQualities[i + 1])}`;
         blackMove.addEventListener('click', () => this.setReviewPly(blackPly === total ? null : blackPly));
       }
       this.moveHistoryEl.appendChild(blackMove);

@@ -162,10 +162,34 @@ function quiescence(engine, alpha, beta, qDepth = 0) {
   return alpha;
 }
 
-function negamax(engine, depth, alpha, beta, ply) {
+const TT_EXACT = 0;
+const TT_LOWER = 1;
+const TT_UPPER = 2;
+
+function negamax(engine, depth, alpha, beta, ply, tt = null, deadline = Infinity) {
+  if (deadline !== Infinity && (ply & 1) === 0 && Date.now() > deadline) {
+    throw new Error('SEARCH_TIMEOUT');
+  }
+
   const posKey = engine.getPositionKey();
   if (ply > 0 && (engine.positionCounts.get(posKey) || 0) >= 2) {
-    return 0; // Avoid repetition if winning, or seek if losing
+    return 0;
+  }
+
+  const origAlpha = alpha;
+  let ttBestMoveKey = null;
+
+  if (tt) {
+    const entry = tt.get(posKey);
+    if (entry) {
+      ttBestMoveKey = entry.bestKey;
+      if (entry.depth >= depth) {
+        if (entry.flag === TT_EXACT) return entry.score;
+        if (entry.flag === TT_LOWER) alpha = Math.max(alpha, entry.score);
+        else if (entry.flag === TT_UPPER) beta = Math.min(beta, entry.score);
+        if (alpha >= beta) return entry.score;
+      }
+    }
   }
 
   if (depth === 0) {
@@ -177,7 +201,7 @@ function negamax(engine, depth, alpha, beta, ply) {
     if (engine.isInCheck(engine.turn)) {
       return -MATE_SCORE + ply;
     }
-    return 0; // Stalemate
+    return 0;
   }
 
   if (engine.halfmoveClock >= 100) {
@@ -185,15 +209,27 @@ function negamax(engine, depth, alpha, beta, ply) {
   }
 
   const ordered = orderMoves(engine, legalMoves);
+  if (ttBestMoveKey) {
+    const idx = ordered.findIndex(
+      m => `${m.fromR},${m.fromC},${m.toR},${m.toC},${m.promotion || ''}` === ttBestMoveKey
+    );
+    if (idx > 0) {
+      const [best] = ordered.splice(idx, 1);
+      ordered.unshift(best);
+    }
+  }
+
   let bestScore = -Infinity;
+  let bestMove = ordered[0];
 
   for (const move of ordered) {
     const undo = engine._applyRawMove(move);
-    const score = -negamax(engine, depth - 1, -beta, -alpha, ply + 1);
+    const score = -negamax(engine, depth - 1, -beta, -alpha, ply + 1, tt, deadline);
     engine._undoRawMove(undo);
 
     if (score > bestScore) {
       bestScore = score;
+      bestMove = move;
     }
     if (score > alpha) {
       alpha = score;
@@ -201,6 +237,16 @@ function negamax(engine, depth, alpha, beta, ply) {
     if (alpha >= beta) {
       break;
     }
+  }
+
+  if (tt && tt.size < 100000) {
+    let flag = TT_EXACT;
+    if (bestScore <= origAlpha) flag = TT_UPPER;
+    else if (bestScore >= beta) flag = TT_LOWER;
+    const bestKey = bestMove
+      ? `${bestMove.fromR},${bestMove.fromC},${bestMove.toR},${bestMove.toC},${bestMove.promotion || ''}`
+      : null;
+    tt.set(posKey, { depth, score: bestScore, flag, bestKey });
   }
 
   return bestScore;
@@ -211,12 +257,57 @@ export function chooseBestMove(fen, difficulty = 'medium') {
   const legalMoves = engine.getLegalMoves();
   if (legalMoves.length === 0) return null;
 
+  if (difficulty === 'master') {
+    const tt = new Map();
+    const deadline = Date.now() + 1200;
+    let bestMoveOverall = orderMoves(engine, legalMoves)[0];
+
+    for (let depth = 1; depth <= 5; depth++) {
+      try {
+        const ordered = orderMoves(engine, legalMoves);
+        // Put previous iteration's best move first
+        const prevIdx = ordered.findIndex(
+          m =>
+            m.fromR === bestMoveOverall.fromR &&
+            m.fromC === bestMoveOverall.fromC &&
+            m.toR === bestMoveOverall.toR &&
+            m.toC === bestMoveOverall.toC &&
+            (m.promotion || null) === (bestMoveOverall.promotion || null)
+        );
+        if (prevIdx > 0) {
+          const [prev] = ordered.splice(prevIdx, 1);
+          ordered.unshift(prev);
+        }
+
+        let iterBest = ordered[0];
+        let alpha = -Infinity;
+        for (const move of ordered) {
+          if (Date.now() > deadline && depth > 2) throw new Error('SEARCH_TIMEOUT');
+          const undo = engine._applyRawMove(move);
+          const score = -negamax(engine, depth - 1, -Infinity, -alpha, 1, tt, deadline);
+          engine._undoRawMove(undo);
+          if (score > alpha) {
+            alpha = score;
+            iterBest = move;
+          }
+        }
+        bestMoveOverall = iterBest;
+        if (alpha >= MATE_SCORE - 100) break; // Found forced mate
+      } catch (err) {
+        if (err.message === 'SEARCH_TIMEOUT') break;
+        throw err;
+      }
+    }
+    return bestMoveOverall;
+  }
+
   const depthMap = {
     easy: 1,
     medium: 2,
     hard: 3
   };
   const depth = depthMap[difficulty] ?? 2;
+  const tt = depth >= 3 ? new Map() : null;
 
   const ordered = orderMoves(engine, legalMoves);
 
@@ -224,7 +315,7 @@ export function chooseBestMove(fen, difficulty = 'medium') {
   if (difficulty === 'easy') {
     const scoredMoves = ordered.map((move) => {
       const undo = engine._applyRawMove(move);
-      const score = -negamax(engine, depth - 1, -Infinity, Infinity, 1);
+      const score = -negamax(engine, depth - 1, -Infinity, Infinity, 1, null);
       engine._undoRawMove(undo);
       return { move, score };
     });
@@ -240,7 +331,7 @@ export function chooseBestMove(fen, difficulty = 'medium') {
 
   for (const move of ordered) {
     const undo = engine._applyRawMove(move);
-    const score = -negamax(engine, depth - 1, -beta, -alpha, 1);
+    const score = -negamax(engine, depth - 1, -beta, -alpha, 1, tt);
     engine._undoRawMove(undo);
 
     if (score > alpha) {

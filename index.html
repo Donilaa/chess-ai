@@ -78,6 +78,15 @@
           <span id="status-text">Turno de las Blancas</span>
         </div>
 
+        <div class="card puzzle-card hidden" id="puzzle-banner">
+          <div class="puzzle-top">
+            <span class="puzzle-badge" id="puzzle-diff">Fácil</span>
+            <span class="puzzle-streak" id="puzzle-streak">🔥 Racha: 0</span>
+          </div>
+          <p class="puzzle-title" id="puzzle-title">Mate del pasillo (Mate en 1)</p>
+          <button id="btn-next-puzzle" class="btn btn-primary btn-sm" type="button">Siguiente Puzzle →</button>
+        </div>
+
         <div class="card controls-card">
           <h2>Configuración</h2>
 
@@ -86,6 +95,7 @@
             <select id="select-mode">
               <option value="ai" selected>Contra la IA</option>
               <option value="local">2 Jugadores (Local)</option>
+              <option value="puzzle">Tácticas / Puzzles</option>
             </select>
           </div>
 
@@ -95,6 +105,7 @@
               <option value="easy">Fácil</option>
               <option value="medium" selected>Medio</option>
               <option value="hard">Difícil</option>
+              <option value="master">Maestro (IA Avanzada)</option>
             </select>
           </div>
 
@@ -127,9 +138,24 @@
             </div>
           </div>
 
+          <label class="checkbox-row">
+            <input type="checkbox" id="toggle-auto-queen" />
+            <span>Auto-Dama al coronar (Bala/Blitz)</span>
+          </label>
+
           <div class="button-row">
             <button id="btn-new-game" class="btn btn-primary" type="button">Nueva Partida</button>
             <button id="btn-undo" class="btn btn-secondary" type="button" title="Deshacer jugada (Z)">Deshacer</button>
+          </div>
+
+          <div class="button-row" id="match-actions-row">
+            <button id="btn-resign" class="btn btn-secondary" type="button">🏳️ Rendirse</button>
+            <button id="btn-draw" class="btn btn-secondary" type="button">🤝 Tablas</button>
+          </div>
+
+          <div class="stats-bar" id="stats-bar">
+            <span class="stats-label">Historial vs IA:</span>
+            <span id="stats-text">0V · 0E · 0D</span>
           </div>
         </div>
 
@@ -138,9 +164,13 @@
             <span class="opening-tag">Apertura</span>
             <span id="opening-name" class="opening-name">Posición Inicial</span>
           </div>
+          <div class="eval-graph-wrap">
+            <svg id="eval-graph" class="eval-graph" viewBox="0 0 300 54" preserveAspectRatio="none" aria-label="Gráfico de evaluación"></svg>
+          </div>
           <div class="history-header">
-            <h2>Historial de Jugadas</h2>
+            <h2>Historial</h2>
             <div class="history-nav">
+              <button id="btn-analyze" class="nav-btn nav-btn-wide" type="button" title="Analizar errores de la partida">🔍 Analizar</button>
               <button id="btn-nav-start" class="nav-btn" type="button" title="Inicio">⏮</button>
               <button id="btn-nav-prev" class="nav-btn" type="button" title="Anterior (←)">◀</button>
               <button id="btn-nav-next" class="nav-btn" type="button" title="Siguiente (→)">▶</button>

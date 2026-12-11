@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { ChessEngine, INITIAL_FEN, squareToCoords, WHITE, BLACK, QUEEN } from './chess-engine.js';
 import { chooseBestMove, evaluatePosition } from './chess-ai.js';
 import { detectOpeningName, pickBookMoveSAN } from './openings.js';
+import { PUZZLES } from './puzzles.js';
 
 function perft(engine, depth) {
   if (depth === 0) return 1;
@@ -118,5 +119,23 @@ assert.ok(bookReply, 'Should find a book reply to 1. e4');
 const bookEngine = new ChessEngine();
 playSANMoves(bookEngine, [['e2', 'e4']]);
 assert.ok(bookEngine.findMoveBySAN(bookReply), `Book reply ${bookReply} must be legal`);
+
+console.log('Testing Master AI & all Tactical Puzzles...');
+const masterMove = chooseBestMove(guaranteedMateFEN, 'master');
+const masterCheck = new ChessEngine(guaranteedMateFEN);
+masterCheck.makeMove(masterMove);
+assert.equal(masterCheck.getGameStatus().reason, 'checkmate', 'Master AI should find mate in 1');
+
+for (const pz of PUZZLES) {
+  const g = new ChessEngine(pz.fen);
+  for (const uci of pz.solution) {
+    const f = squareToCoords(uci.slice(0, 2));
+    const t = squareToCoords(uci.slice(2, 4));
+    const promo = uci[4] || undefined;
+    const rec = g.makeMove({ fromR: f.r, fromC: f.c, toR: t.r, toC: t.c, promotion: promo });
+    assert.ok(rec, `Puzzle ${pz.id} move ${uci} must be legal`);
+  }
+  assert.equal(g.getGameStatus().reason, 'checkmate', `Puzzle ${pz.id} must end in checkmate`);
+}
 
 console.log('ALL TESTS PASSED!');

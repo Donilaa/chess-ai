@@ -32,6 +32,8 @@ class ChessApp {
     this.evalRequestId = 0;
     this.aiThinking = false;
     this.aiRequestId = 0;
+    this.pendingAnimations = [];
+    this._suppressNextAnim = false;
 
     this.worker = null;
     this._initWorker();
@@ -200,16 +202,22 @@ class ChessApp {
     this.aiRequestId++;
     this.aiThinking = false;
 
+    let lastUndone = null;
     if (this.mode === 'ai') {
       // Undo AI + human move, or just human move if AI hasn't moved yet
       if (this.engine.turn === this.humanColor && this.engine.history.length >= 2) {
         this.engine.undoMove();
-        this.engine.undoMove();
+        lastUndone = this.engine.undoMove();
       } else {
-        this.engine.undoMove();
+        lastUndone = this.engine.undoMove();
       }
     } else {
-      this.engine.undoMove();
+      lastUndone = this.engine.undoMove();
+    }
+
+    if (lastUndone) {
+      const m = lastUndone.move;
+      this.pendingAnimations = [{ fromR: m.toR, fromC: m.toC, toR: m.fromR, toC: m.fromC }];
     }
 
     this.selectedSquare = null;
@@ -365,6 +373,18 @@ class ChessApp {
 
     this.selectedSquare = null;
     this.legalMovesFromSelected = [];
+
+    if (!this._suppressNextAnim) {
+      this.pendingAnimations = [
+        { fromR: move.fromR, fromC: move.fromC, toR: move.toR, toC: move.toC }
+      ];
+      if (move.isCastle === 'K') {
+        this.pendingAnimations.push({ fromR: move.fromR, fromC: 7, toR: move.fromR, toC: 5 });
+      } else if (move.isCastle === 'Q') {
+        this.pendingAnimations.push({ fromR: move.fromR, fromC: 0, toR: move.fromR, toC: 3 });
+      }
+    }
+    this._suppressNextAnim = false;
 
     const status = this.engine.getGameStatus();
     if (status.over) {
@@ -614,13 +634,57 @@ class ChessApp {
         sqEl.addEventListener('drop', (e) => {
           e.preventDefault();
           if (this.selectedSquare) {
+            this._suppressNextAnim = true;
             this._handleSquareClick(r, c);
+            this._suppressNextAnim = false;
           }
         });
         sqEl.addEventListener('click', () => this._handleSquareClick(r, c));
 
         this.boardEl.appendChild(sqEl);
       }
+    }
+
+    this._runPendingAnimations();
+  }
+
+  _runPendingAnimations() {
+    if (!this.pendingAnimations.length) return;
+    const anims = this.pendingAnimations;
+    this.pendingAnimations = [];
+
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+
+    const sqSize = this.boardEl.clientWidth / 8;
+    if (!sqSize) return;
+
+    for (const { fromR, fromC, toR, toC } of anims) {
+      const targetSq = coordsToSquare(toR, toC);
+      const pieceEl = this.boardEl.querySelector(`.square[data-square="${targetSq}"] .piece`);
+      if (!pieceEl || typeof pieceEl.animate !== 'function') continue;
+
+      const vFromC = this.flipped ? 7 - fromC : fromC;
+      const vFromR = this.flipped ? 7 - fromR : fromR;
+      const vToC = this.flipped ? 7 - toC : toC;
+      const vToR = this.flipped ? 7 - toR : toR;
+
+      const dx = (vFromC - vToC) * sqSize;
+      const dy = (vFromR - vToR) * sqSize;
+
+      pieceEl.style.zIndex = '10';
+      const anim = pieceEl.animate(
+        [
+          { transform: `translate3d(${dx}px, ${dy}px, 0)` },
+          { transform: 'translate3d(0, 0, 0)' }
+        ],
+        {
+          duration: 200,
+          easing: 'cubic-bezier(0.23, 1, 0.32, 1)'
+        }
+      );
+      anim.onfinish = () => {
+        pieceEl.style.zIndex = '';
+      };
     }
   }
 

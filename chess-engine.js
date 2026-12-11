@@ -657,4 +657,14 @@ export class ChessEngine {
     copy.positionCounts = new Map(this.positionCounts);
     return copy;
   }
+
+  findMoveBySAN(targetSan) {
+    const cleanTarget = targetSan.replace(/[+#]$/, '');
+    const legalMoves = this.getLegalMoves();
+    for (const move of legalMoves) {
+      const san = this._computeSAN(move, legalMoves).replace(/[+#]$/, '');
+      if (san === cleanTarget) return move;
+    }
+    return null;
+  }
 }

@@ -8,7 +8,7 @@ self.addEventListener('message', (event) => {
       self.postMessage({ id, type: 'eval', evaluation });
     } else {
       const move = chooseBestMove(fen, difficulty);
-      self.postMessage({ id, type: 'move', move });
+      self.postMessage({ id, type, move });
     }
   } catch (err) {
     self.postMessage({ id, type, error: err.message });

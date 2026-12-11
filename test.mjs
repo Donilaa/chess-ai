@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { ChessEngine, INITIAL_FEN, squareToCoords, WHITE, BLACK, QUEEN } from './chess-engine.js';
 import { chooseBestMove, evaluatePosition } from './chess-ai.js';
+import { detectOpeningName, pickBookMoveSAN } from './openings.js';
 
 function perft(engine, depth) {
   if (depth === 0) return 1;
@@ -108,5 +109,14 @@ assert.ok(Math.abs(startEval.scoreCp) < 100, 'Starting position should be near e
 const whiteMateEval = evaluatePosition(guaranteedMateFEN, 2);
 assert.equal(whiteMateEval.mateIn, 1, 'Should detect mate in 1 for White');
 assert.ok(whiteMateEval.scoreCp > 90000);
+
+console.log('Testing opening book & findMoveBySAN...');
+assert.equal(detectOpeningName(['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4', 'Nf6', 'Nc3', 'a6']), 'Siciliana: Variante Najdorf');
+assert.equal(detectOpeningName(['e4', 'e5', 'Nf3', 'Nc6', 'Bb5']), 'Apertura Española (Ruy López)');
+const bookReply = pickBookMoveSAN(['e4']);
+assert.ok(bookReply, 'Should find a book reply to 1. e4');
+const bookEngine = new ChessEngine();
+playSANMoves(bookEngine, [['e2', 'e4']]);
+assert.ok(bookEngine.findMoveBySAN(bookReply), `Book reply ${bookReply} must be legal`);
 
 console.log('ALL TESTS PASSED!');

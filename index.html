@@ -20,6 +20,9 @@
         <button id="btn-undo-top" class="btn btn-ghost" type="button" title="Deshacer jugada (Z)" disabled>
           ↩ Deshacer
         </button>
+        <button id="btn-hint" class="btn btn-ghost" type="button" title="Sugerir mejor jugada (H)">
+          💡 Pista
+        </button>
         <button id="btn-eval" class="btn btn-ghost" type="button" title="Mostrar/Ocultar barra de evaluación (E)" aria-pressed="true">
           📊 Eval
         </button>
@@ -40,7 +43,10 @@
             <span class="player-name" id="top-name">Negras (IA)</span>
             <span class="thinking-badge hidden" id="ai-thinking">Pensando...</span>
           </div>
-          <div class="captured-row" id="top-captured"></div>
+          <div class="player-right">
+            <div class="captured-row" id="top-captured"></div>
+            <span class="clock-badge hidden" id="top-clock">05:00</span>
+          </div>
         </div>
 
         <div class="board-area" id="board-area">
@@ -50,6 +56,7 @@
           </div>
           <div class="board-wrapper">
             <div id="chessboard" class="chessboard" role="grid" aria-label="Tablero de ajedrez"></div>
+            <svg id="board-arrows" class="board-arrows" viewBox="0 0 800 800" aria-hidden="true"></svg>
           </div>
         </div>
 
@@ -58,7 +65,10 @@
             <span class="player-dot" id="bottom-dot"></span>
             <span class="player-name" id="bottom-name">Blancas (Tú)</span>
           </div>
-          <div class="captured-row" id="bottom-captured"></div>
+          <div class="player-right">
+            <div class="captured-row" id="bottom-captured"></div>
+            <span class="clock-badge hidden" id="bottom-clock">05:00</span>
+          </div>
         </div>
       </section>
 
@@ -96,6 +106,27 @@
             </select>
           </div>
 
+          <div class="control-row-2">
+            <div class="control-group">
+              <label for="select-time">Reloj</label>
+              <select id="select-time">
+                <option value="none" selected>Sin reloj</option>
+                <option value="60+0">Bala (1+0)</option>
+                <option value="180+2">Blitz (3+2)</option>
+                <option value="300+0">Blitz (5+0)</option>
+                <option value="600+0">Rápida (10+0)</option>
+              </select>
+            </div>
+            <div class="control-group">
+              <label for="select-theme">Tablero</label>
+              <select id="select-theme">
+                <option value="slate" selected>Pizarra</option>
+                <option value="wood">Madera</option>
+                <option value="emerald">Esmeralda</option>
+              </select>
+            </div>
+          </div>
+
           <div class="button-row">
             <button id="btn-new-game" class="btn btn-primary" type="button">Nueva Partida</button>
             <button id="btn-undo" class="btn btn-secondary" type="button" title="Deshacer jugada (Z)">Deshacer</button>
@@ -103,9 +134,23 @@
         </div>
 
         <div class="card history-card">
+          <div class="opening-bar">
+            <span class="opening-tag">Apertura</span>
+            <span id="opening-name" class="opening-name">Posición Inicial</span>
+          </div>
           <div class="history-header">
             <h2>Historial de Jugadas</h2>
-            <span id="move-count" class="badge">0</span>
+            <div class="history-nav">
+              <button id="btn-nav-start" class="nav-btn" type="button" title="Inicio">⏮</button>
+              <button id="btn-nav-prev" class="nav-btn" type="button" title="Anterior (←)">◀</button>
+              <button id="btn-nav-next" class="nav-btn" type="button" title="Siguiente (→)">▶</button>
+              <button id="btn-nav-live" class="nav-btn" type="button" title="Última jugada">⏭</button>
+              <span id="move-count" class="badge">0</span>
+            </div>
+          </div>
+          <div id="review-banner" class="review-banner hidden">
+            <span>Revisando historial</span>
+            <button id="btn-return-live" class="btn-link" type="button">Volver al vivo</button>
           </div>
           <div id="move-history" class="move-history">
             <p class="empty-history">Haz tu primera jugada para comenzar.</p>

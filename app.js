@@ -148,9 +148,17 @@ class ChessApp {
     this.btnSound.addEventListener('click', () => {
       this.soundEnabled = !this.soundEnabled;
       this.btnSound.textContent = this.soundEnabled ? '🔊 Sonido' : '🔇 Silencio';
+      if (this.soundEnabled) {
+        this._unlockAudio();
+        this._playSound('move');
+      }
     });
 
     this.btnEval.addEventListener('click', () => this._toggleEvalBar());
+
+    const unlock = () => this._unlockAudio();
+    document.addEventListener('pointerdown', unlock, { once: true });
+    document.addEventListener('keydown', unlock, { once: true });
 
     document.addEventListener('keydown', (e) => {
       if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
@@ -241,44 +249,110 @@ class ChessApp {
     }
   }
 
-  _playSound(type) {
+  _getAudioContext() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!this._audioCtx) this._audioCtx = new AudioCtx();
+    return this._audioCtx;
+  }
+
+  _unlockAudio() {
+    try {
+      const ctx = this._getAudioContext();
+      if (ctx && ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+    } catch {
+      // Ignore audio errors
+    }
+  }
+
+  _playWoodTap(ctx, startTime, pitchStart, pitchEnd, duration, volume) {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(pitchStart, startTime);
+    osc.frequency.exponentialRampToValueAtTime(pitchEnd, startTime + duration);
+
+    gain.gain.setValueAtTime(0.001, startTime);
+    gain.gain.linearRampToValueAtTime(volume, startTime + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(startTime);
+    osc.stop(startTime + duration + 0.01);
+
+    // Subtle percussive transient for realistic wooden piece clack
+    const bufferSize = Math.floor(ctx.sampleRate * 0.025);
+    const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.25));
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1200, startTime);
+    filter.Q.setValueAtTime(1.5, startTime);
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(volume * 0.45, startTime);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.025);
+
+    noise.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(ctx.destination);
+    noise.start(startTime);
+  }
+
+  async _playSound(type) {
     if (!this.soundEnabled) return;
     try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-      if (!this._audioCtx) this._audioCtx = new AudioCtx();
-      const ctx = this._audioCtx;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
+      const ctx = this._getAudioContext();
+      if (!ctx) return;
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
 
       const now = ctx.currentTime;
-      if (type === 'capture') {
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(220, now);
-        osc.frequency.exponentialRampToValueAtTime(90, now + 0.09);
-        gain.gain.setValueAtTime(0.18, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
-        osc.start(now);
-        osc.stop(now + 0.09);
+      if (type === 'gameover') {
+        [523.25, 659.25, 783.99].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          const t = now + idx * 0.08;
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(freq, t);
+          gain.gain.setValueAtTime(0.001, t);
+          gain.gain.linearRampToValueAtTime(0.28, t + 0.01);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(t);
+          osc.stop(t + 0.34);
+        });
       } else if (type === 'check') {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
         osc.type = 'sine';
-        osc.frequency.setValueAtTime(520, now);
-        osc.frequency.exponentialRampToValueAtTime(340, now + 0.14);
-        gain.gain.setValueAtTime(0.16, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+        osc.frequency.setValueAtTime(660, now);
+        osc.frequency.exponentialRampToValueAtTime(440, now + 0.22);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(0.42, now + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
         osc.start(now);
-        osc.stop(now + 0.14);
+        osc.stop(now + 0.24);
+      } else if (type === 'capture') {
+        this._playWoodTap(ctx, now, 320, 85, 0.11, 0.55);
+      } else if (type === 'castle') {
+        this._playWoodTap(ctx, now, 220, 80, 0.08, 0.42);
+        this._playWoodTap(ctx, now + 0.09, 250, 90, 0.08, 0.42);
+      } else if (type === 'promote') {
+        this._playWoodTap(ctx, now, 360, 580, 0.14, 0.42);
       } else {
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(300, now);
-        osc.frequency.exponentialRampToValueAtTime(160, now + 0.06);
-        gain.gain.setValueAtTime(0.12, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
-        osc.start(now);
-        osc.stop(now + 0.06);
+        this._playWoodTap(ctx, now, 240, 85, 0.085, 0.45);
       }
     } catch {
       // Ignore audio errors on restricted browsers
@@ -292,8 +366,15 @@ class ChessApp {
     this.selectedSquare = null;
     this.legalMovesFromSelected = [];
 
-    if (this.engine.isInCheck(this.engine.turn)) {
+    const status = this.engine.getGameStatus();
+    if (status.over) {
+      this._playSound('gameover');
+    } else if (this.engine.isInCheck(this.engine.turn)) {
       this._playSound('check');
+    } else if (move.promotion) {
+      this._playSound('promote');
+    } else if (move.isCastle) {
+      this._playSound('castle');
     } else if (record.captured) {
       this._playSound('capture');
     } else {

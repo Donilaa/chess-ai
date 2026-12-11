@@ -108,6 +108,7 @@ class ChessApp {
 
     this.btnNewGame = document.getElementById('btn-new-game');
     this.btnUndo = document.getElementById('btn-undo');
+    this.btnUndoTop = document.getElementById('btn-undo-top');
     this.btnFlip = document.getElementById('btn-flip');
     this.btnSound = document.getElementById('btn-sound');
     this.btnEval = document.getElementById('btn-eval');
@@ -138,6 +139,7 @@ class ChessApp {
 
     this.btnNewGame.addEventListener('click', () => this.newGame());
     this.btnUndo.addEventListener('click', () => this.undo());
+    this.btnUndoTop.addEventListener('click', () => this.undo());
     this.btnFlip.addEventListener('click', () => {
       this.flipped = !this.flipped;
       this.render();
@@ -176,8 +178,16 @@ class ChessApp {
     this._maybeTriggerAI();
   }
 
+  _canUndo() {
+    if (this.pendingPromotion) return false;
+    if (this.mode === 'ai' && this.humanColor === BLACK) {
+      return this.engine.history.length >= 2;
+    }
+    return this.engine.history.length > 0;
+  }
+
   undo() {
-    if (this.engine.history.length === 0 || this.pendingPromotion) return;
+    if (!this._canUndo()) return;
 
     this.aiRequestId++;
     this.aiThinking = false;
@@ -371,7 +381,9 @@ class ChessApp {
     this._renderStatus();
     this._renderHistory();
     this._renderEvalBar();
-    this.btnUndo.disabled = this.engine.history.length === 0;
+    const undoDisabled = !this._canUndo();
+    this.btnUndo.disabled = undoDisabled;
+    this.btnUndoTop.disabled = undoDisabled;
   }
 
   _toggleEvalBar() {

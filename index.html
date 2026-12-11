@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ajedrez AI — Juega en Línea</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">♔</span>
+        <div>
+          <h1>Ajedrez AI</h1>
+          <p class="subtitle">Reglas FIDE completas · Motor Alpha-Beta</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-sound" class="btn btn-ghost" type="button" title="Activar/Desactivar sonido">
+          🔊 Sonido
+        </button>
+        <button id="btn-flip" class="btn btn-ghost" type="button" title="Voltear tablero (F)">
+          ⇅ Voltear
+        </button>
+      </div>
+    </header>
+
+    <main class="main-layout">
+      <section class="board-column">
+        <div class="player-bar" id="top-player-bar">
+          <div class="player-info">
+            <span class="player-dot" id="top-dot"></span>
+            <span class="player-name" id="top-name">Negras (IA)</span>
+            <span class="thinking-badge hidden" id="ai-thinking">Pensando...</span>
+          </div>
+          <div class="captured-row" id="top-captured"></div>
+        </div>
+
+        <div class="board-wrapper">
+          <div id="chessboard" class="chessboard" role="grid" aria-label="Tablero de ajedrez"></div>
+        </div>
+
+        <div class="player-bar" id="bottom-player-bar">
+          <div class="player-info">
+            <span class="player-dot" id="bottom-dot"></span>
+            <span class="player-name" id="bottom-name">Blancas (Tú)</span>
+          </div>
+          <div class="captured-row" id="bottom-captured"></div>
+        </div>
+      </section>
+
+      <aside class="sidebar">
+        <div class="card status-card" id="status-banner">
+          <span class="status-indicator"></span>
+          <span id="status-text">Turno de las Blancas</span>
+        </div>
+
+        <div class="card controls-card">
+          <h2>Configuración</h2>
+
+          <div class="control-group">
+            <label for="select-mode">Modo de juego</label>
+            <select id="select-mode">
+              <option value="ai" selected>Contra la IA</option>
+              <option value="local">2 Jugadores (Local)</option>
+            </select>
+          </div>
+
+          <div class="control-group" id="ai-options-group">
+            <label for="select-difficulty">Dificultad de la IA</label>
+            <select id="select-difficulty">
+              <option value="easy">Fácil</option>
+              <option value="medium" selected>Medio</option>
+              <option value="hard">Difícil</option>
+            </select>
+          </div>
+
+          <div class="control-group" id="color-options-group">
+            <label for="select-color">Jugar con</label>
+            <select id="select-color">
+              <option value="w" selected>Blancas</option>
+              <option value="b">Negras</option>
+            </select>
+          </div>
+
+          <div class="button-row">
+            <button id="btn-new-game" class="btn btn-primary" type="button">Nueva Partida</button>
+            <button id="btn-undo" class="btn btn-secondary" type="button" title="Deshacer jugada (Z)">Deshacer</button>
+          </div>
+        </div>
+
+        <div class="card history-card">
+          <div class="history-header">
+            <h2>Historial de Jugadas</h2>
+            <span id="move-count" class="badge">0</span>
+          </div>
+          <div id="move-history" class="move-history">
+            <p class="empty-history">Haz tu primera jugada para comenzar.</p>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Promotion Modal -->
+  <div id="promotion-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="promo-title">
+    <div class="modal-content">
+      <h3 id="promo-title">Elige la pieza de promoción</h3>
+      <div id="promotion-choices" class="promotion-choices"></div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

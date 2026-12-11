@@ -1,0 +1,568 @@
+import {
+  ChessEngine,
+  WHITE,
+  BLACK,
+  QUEEN,
+  ROOK,
+  BISHOP,
+  KNIGHT,
+  KING,
+  coordsToSquare
+} from './chess-engine.js';
+import { chooseBestMove } from './chess-ai.js';
+import { getPieceSVG } from './pieces.js';
+
+const FILES = 'abcdefgh';
+const RANKS = '87654321';
+const PIECE_POINTS = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+
+class ChessApp {
+  constructor() {
+    this.engine = new ChessEngine();
+    this.mode = 'ai'; // 'ai' | 'local'
+    this.difficulty = 'medium';
+    this.humanColor = WHITE;
+    this.flipped = false;
+    this.selectedSquare = null;
+    this.legalMovesFromSelected = [];
+    this.pendingPromotion = null;
+    this.soundEnabled = true;
+    this.aiThinking = false;
+    this.aiRequestId = 0;
+
+    this.worker = null;
+    this._initWorker();
+    this._bindElements();
+    this._bindEvents();
+    this.render();
+  }
+
+  _initWorker() {
+    if (typeof Worker !== 'undefined') {
+      try {
+        this.worker = new Worker('./ai-worker.js', { type: 'module' });
+        this.worker.addEventListener('message', (e) => {
+          const { id, move, error } = e.data;
+          if (id !== this.aiRequestId) return; // Stale response after new game/undo
+          this.aiThinking = false;
+          if (error) {
+            console.error('AI worker error:', error);
+          } else if (move) {
+            this._executeMove(move);
+          }
+          this.render();
+        });
+        this.worker.addEventListener('error', () => {
+          this.worker = null;
+        });
+      } catch {
+        this.worker = null;
+      }
+    }
+  }
+
+  _bindElements() {
+    this.boardEl = document.getElementById('chessboard');
+    this.statusBanner = document.getElementById('status-banner');
+    this.statusText = document.getElementById('status-text');
+    this.aiThinkingEl = document.getElementById('ai-thinking');
+    this.moveHistoryEl = document.getElementById('move-history');
+    this.moveCountEl = document.getElementById('move-count');
+    this.promoModal = document.getElementById('promotion-modal');
+    this.promoChoices = document.getElementById('promotion-choices');
+
+    this.topBar = document.getElementById('top-player-bar');
+    this.bottomBar = document.getElementById('bottom-player-bar');
+    this.topDot = document.getElementById('top-dot');
+    this.bottomDot = document.getElementById('bottom-dot');
+    this.topName = document.getElementById('top-name');
+    this.bottomName = document.getElementById('bottom-name');
+    this.topCaptured = document.getElementById('top-captured');
+    this.bottomCaptured = document.getElementById('bottom-captured');
+
+    this.selectMode = document.getElementById('select-mode');
+    this.selectDifficulty = document.getElementById('select-difficulty');
+    this.selectColor = document.getElementById('select-color');
+    this.aiOptionsGroup = document.getElementById('ai-options-group');
+    this.colorOptionsGroup = document.getElementById('color-options-group');
+
+    this.btnNewGame = document.getElementById('btn-new-game');
+    this.btnUndo = document.getElementById('btn-undo');
+    this.btnFlip = document.getElementById('btn-flip');
+    this.btnSound = document.getElementById('btn-sound');
+  }
+
+  _bindEvents() {
+    this.selectMode.addEventListener('change', () => {
+      this.mode = this.selectMode.value;
+      const isAI = this.mode === 'ai';
+      this.aiOptionsGroup.classList.toggle('hidden', !isAI);
+      this.colorOptionsGroup.classList.toggle('hidden', !isAI);
+      this.newGame();
+    });
+
+    this.selectDifficulty.addEventListener('change', () => {
+      this.difficulty = this.selectDifficulty.value;
+    });
+
+    this.selectColor.addEventListener('change', () => {
+      this.humanColor = this.selectColor.value;
+      this.flipped = this.humanColor === BLACK;
+      this.newGame();
+    });
+
+    this.btnNewGame.addEventListener('click', () => this.newGame());
+    this.btnUndo.addEventListener('click', () => this.undo());
+    this.btnFlip.addEventListener('click', () => {
+      this.flipped = !this.flipped;
+      this.render();
+    });
+
+    this.btnSound.addEventListener('click', () => {
+      this.soundEnabled = !this.soundEnabled;
+      this.btnSound.textContent = this.soundEnabled ? '🔊 Sonido' : '🔇 Silencio';
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+      if (e.key.toLowerCase() === 'f') {
+        this.flipped = !this.flipped;
+        this.render();
+      } else if (e.key.toLowerCase() === 'z') {
+        this.undo();
+      }
+    });
+  }
+
+  newGame() {
+    this.aiRequestId++;
+    this.aiThinking = false;
+    this.engine = new ChessEngine();
+    this.selectedSquare = null;
+    this.legalMovesFromSelected = [];
+    this.pendingPromotion = null;
+    this.promoModal.classList.add('hidden');
+    this.render();
+    this._maybeTriggerAI();
+  }
+
+  undo() {
+    if (this.engine.history.length === 0 || this.pendingPromotion) return;
+
+    this.aiRequestId++;
+    this.aiThinking = false;
+
+    if (this.mode === 'ai') {
+      // Undo AI + human move, or just human move if AI hasn't moved yet
+      if (this.engine.turn === this.humanColor && this.engine.history.length >= 2) {
+        this.engine.undoMove();
+        this.engine.undoMove();
+      } else {
+        this.engine.undoMove();
+      }
+    } else {
+      this.engine.undoMove();
+    }
+
+    this.selectedSquare = null;
+    this.legalMovesFromSelected = [];
+    this.render();
+    this._maybeTriggerAI();
+  }
+
+  _isHumanTurn() {
+    if (this.mode === 'local') return true;
+    return this.engine.turn === this.humanColor;
+  }
+
+  _maybeTriggerAI() {
+    if (this.mode !== 'ai') return;
+    if (this.engine.turn === this.humanColor) return;
+    const status = this.engine.getGameStatus();
+    if (status.over) return;
+
+    this.aiThinking = true;
+    this.render();
+
+    const reqId = ++this.aiRequestId;
+    const fen = this.engine.toFEN();
+
+    if (this.worker) {
+      this.worker.postMessage({ id: reqId, fen, difficulty: this.difficulty });
+    } else {
+      setTimeout(() => {
+        if (reqId !== this.aiRequestId) return;
+        const move = chooseBestMove(fen, this.difficulty);
+        this.aiThinking = false;
+        if (move) this._executeMove(move);
+        this.render();
+      }, 40);
+    }
+  }
+
+  _playSound(type) {
+    if (!this.soundEnabled) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!this._audioCtx) this._audioCtx = new AudioCtx();
+      const ctx = this._audioCtx;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      const now = ctx.currentTime;
+      if (type === 'capture') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(220, now);
+        osc.frequency.exponentialRampToValueAtTime(90, now + 0.09);
+        gain.gain.setValueAtTime(0.18, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+        osc.start(now);
+        osc.stop(now + 0.09);
+      } else if (type === 'check') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(520, now);
+        osc.frequency.exponentialRampToValueAtTime(340, now + 0.14);
+        gain.gain.setValueAtTime(0.16, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+        osc.start(now);
+        osc.stop(now + 0.14);
+      } else {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(300, now);
+        osc.frequency.exponentialRampToValueAtTime(160, now + 0.06);
+        gain.gain.setValueAtTime(0.12, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+        osc.start(now);
+        osc.stop(now + 0.06);
+      }
+    } catch {
+      // Ignore audio errors on restricted browsers
+    }
+  }
+
+  _executeMove(move) {
+    const record = this.engine.makeMove(move);
+    if (!record) return false;
+
+    this.selectedSquare = null;
+    this.legalMovesFromSelected = [];
+
+    if (this.engine.isInCheck(this.engine.turn)) {
+      this._playSound('check');
+    } else if (record.captured) {
+      this._playSound('capture');
+    } else {
+      this._playSound('move');
+    }
+
+    return true;
+  }
+
+  _handleSquareClick(r, c) {
+    if (this.aiThinking || this.pendingPromotion) return;
+    if (!this._isHumanTurn()) return;
+    if (this.engine.getGameStatus().over) return;
+
+    const sq = coordsToSquare(r, c);
+    const clickedPiece = this.engine.board[r][c];
+
+    // If a piece is already selected, check if clicked square is a legal destination
+    if (this.selectedSquare) {
+      const matchingMoves = this.legalMovesFromSelected.filter(
+        m => m.toR === r && m.toC === c
+      );
+
+      if (matchingMoves.length > 0) {
+        if (matchingMoves.length > 1 && matchingMoves[0].promotion) {
+          this._openPromotionModal(matchingMoves);
+          return;
+        }
+        if (this._executeMove(matchingMoves[0])) {
+          this.render();
+          this._maybeTriggerAI();
+        }
+        return;
+      }
+    }
+
+    // Select own piece
+    if (clickedPiece && clickedPiece.color === this.engine.turn) {
+      if (this.selectedSquare === sq) {
+        this.selectedSquare = null;
+        this.legalMovesFromSelected = [];
+      } else {
+        this.selectedSquare = sq;
+        this.legalMovesFromSelected = this.engine.getLegalMoves(sq);
+      }
+    } else {
+      this.selectedSquare = null;
+      this.legalMovesFromSelected = [];
+    }
+
+    this.render();
+  }
+
+  _openPromotionModal(moves) {
+    this.pendingPromotion = moves;
+    const color = this.engine.turn;
+    this.promoChoices.innerHTML = '';
+
+    for (const promoType of [QUEEN, ROOK, BISHOP, KNIGHT]) {
+      const move = moves.find(m => m.promotion === promoType);
+      if (!move) continue;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'promo-btn';
+      btn.setAttribute('aria-label', promoType);
+      btn.innerHTML = getPieceSVG(promoType, color);
+      btn.addEventListener('click', () => {
+        this.pendingPromotion = null;
+        this.promoModal.classList.add('hidden');
+        if (this._executeMove(move)) {
+          this.render();
+          this._maybeTriggerAI();
+        }
+      });
+      this.promoChoices.appendChild(btn);
+    }
+
+    this.promoModal.classList.remove('hidden');
+  }
+
+  render() {
+    this._renderBoard();
+    this._renderPlayerBars();
+    this._renderStatus();
+    this._renderHistory();
+    this.btnUndo.disabled = this.engine.history.length === 0;
+  }
+
+  _renderBoard() {
+    const status = this.engine.getGameStatus();
+    const lastMove = this.engine.history[this.engine.history.length - 1] || null;
+    const checkKing = status.inCheck ? this.engine.findKing(this.engine.turn) : null;
+
+    const legalTargets = new Map();
+    for (const m of this.legalMovesFromSelected) {
+      const key = `${m.toR},${m.toC}`;
+      if (!legalTargets.has(key)) legalTargets.set(key, m);
+    }
+
+    this.boardEl.innerHTML = '';
+
+    for (let vr = 0; vr < 8; vr++) {
+      for (let vc = 0; vc < 8; vc++) {
+        const r = this.flipped ? 7 - vr : vr;
+        const c = this.flipped ? 7 - vc : vc;
+        const sq = coordsToSquare(r, c);
+        const isLight = (r + c) % 2 === 0;
+
+        const sqEl = document.createElement('div');
+        sqEl.className = `square ${isLight ? 'light' : 'dark'}`;
+        sqEl.dataset.square = sq;
+        sqEl.setAttribute('role', 'gridcell');
+        sqEl.setAttribute('aria-label', sq);
+
+        if (this.selectedSquare === sq) {
+          sqEl.classList.add('selected');
+        } else if (
+          lastMove &&
+          ((lastMove.move.fromR === r && lastMove.move.fromC === c) ||
+            (lastMove.move.toR === r && lastMove.move.toC === c))
+        ) {
+          sqEl.classList.add('last-move');
+        }
+
+        if (checkKing && checkKing.r === r && checkKing.c === c) {
+          sqEl.classList.add('in-check');
+        }
+
+        const legalMove = legalTargets.get(`${r},${c}`);
+        if (legalMove) {
+          const hasPiece = Boolean(this.engine.board[r][c]) || legalMove.isEnPassant;
+          sqEl.classList.add(hasPiece ? 'legal-capture' : 'legal-dot');
+        }
+
+        if (vc === 0) {
+          const rankLabel = document.createElement('span');
+          rankLabel.className = 'coord-rank';
+          rankLabel.textContent = RANKS[r];
+          sqEl.appendChild(rankLabel);
+        }
+        if (vr === 7) {
+          const fileLabel = document.createElement('span');
+          fileLabel.className = 'coord-file';
+          fileLabel.textContent = FILES[c];
+          sqEl.appendChild(fileLabel);
+        }
+
+        const piece = this.engine.board[r][c];
+        if (piece) {
+          const pieceEl = document.createElement('div');
+          pieceEl.className = 'piece';
+          pieceEl.innerHTML = getPieceSVG(piece.type, piece.color);
+
+          const canDrag =
+            !this.aiThinking &&
+            !status.over &&
+            this._isHumanTurn() &&
+            piece.color === this.engine.turn;
+
+          pieceEl.draggable = canDrag;
+          if (canDrag) {
+            pieceEl.addEventListener('dragstart', (e) => {
+              this.selectedSquare = sq;
+              this.legalMovesFromSelected = this.engine.getLegalMoves(sq);
+              e.dataTransfer.setData('text/plain', sq);
+            });
+          }
+
+          sqEl.appendChild(pieceEl);
+        }
+
+        sqEl.addEventListener('dragover', (e) => e.preventDefault());
+        sqEl.addEventListener('drop', (e) => {
+          e.preventDefault();
+          if (this.selectedSquare) {
+            this._handleSquareClick(r, c);
+          }
+        });
+        sqEl.addEventListener('click', () => this._handleSquareClick(r, c));
+
+        this.boardEl.appendChild(sqEl);
+      }
+    }
+  }
+
+  _renderPlayerBars() {
+    const topColor = this.flipped ? WHITE : BLACK;
+    const bottomColor = this.flipped ? BLACK : WHITE;
+
+    const labelFor = (color) => {
+      const colorName = color === WHITE ? 'Blancas' : 'Negras';
+      if (this.mode === 'local') return colorName;
+      return color === this.humanColor ? `${colorName} (Tú)` : `${colorName} (IA)`;
+    };
+
+    this.topDot.className = `player-dot ${topColor === WHITE ? 'white' : 'black'}`;
+    this.bottomDot.className = `player-dot ${bottomColor === WHITE ? 'white' : 'black'}`;
+    this.topName.textContent = labelFor(topColor);
+    this.bottomName.textContent = labelFor(bottomColor);
+
+    const isGameOver = this.engine.getGameStatus().over;
+    this.topBar.classList.toggle('active-turn', !isGameOver && this.engine.turn === topColor);
+    this.bottomBar.classList.toggle('active-turn', !isGameOver && this.engine.turn === bottomColor);
+
+    const showAIThinking = this.aiThinking && this.mode === 'ai';
+    this.aiThinkingEl.classList.toggle('hidden', !showAIThinking);
+
+    // Captured pieces & material advantage
+    const capturedByWhite = [];
+    const capturedByBlack = [];
+    for (const rec of this.engine.history) {
+      if (rec.captured) {
+        if (rec.turn === WHITE) capturedByWhite.push(rec.captured);
+        else capturedByBlack.push(rec.captured);
+      }
+    }
+
+    const whiteMat = capturedByWhite.reduce((sum, p) => sum + PIECE_POINTS[p.type], 0);
+    const blackMat = capturedByBlack.reduce((sum, p) => sum + PIECE_POINTS[p.type], 0);
+
+    const renderCaptured = (el, pieces, diff) => {
+      el.innerHTML = '';
+      for (const p of pieces) {
+        const span = document.createElement('span');
+        span.className = 'captured-mini';
+        span.innerHTML = getPieceSVG(p.type, p.color);
+        el.appendChild(span);
+      }
+      if (diff > 0) {
+        const adv = document.createElement('span');
+        adv.className = 'material-diff';
+        adv.textContent = `+${diff}`;
+        el.appendChild(adv);
+      }
+    };
+
+    renderCaptured(
+      this.topCaptured,
+      topColor === WHITE ? capturedByWhite : capturedByBlack,
+      topColor === WHITE ? whiteMat - blackMat : blackMat - whiteMat
+    );
+    renderCaptured(
+      this.bottomCaptured,
+      bottomColor === WHITE ? capturedByWhite : capturedByBlack,
+      bottomColor === WHITE ? whiteMat - blackMat : blackMat - whiteMat
+    );
+  }
+
+  _renderStatus() {
+    const status = this.engine.getGameStatus();
+    this.statusBanner.classList.remove('check', 'gameover');
+
+    if (status.over) {
+      this.statusBanner.classList.add('gameover');
+      if (status.reason === 'checkmate') {
+        const winner = status.winner === WHITE ? 'Blancas' : 'Negras';
+        this.statusText.textContent = `¡Jaque Mate! Ganan las ${winner}`;
+      } else if (status.reason === 'stalemate') {
+        this.statusText.textContent = 'Tablas por ahogado';
+      } else if (status.reason === 'repetition') {
+        this.statusText.textContent = 'Tablas por triple repetición';
+      } else if (status.reason === 'fifty-move') {
+        this.statusText.textContent = 'Tablas por regla de 50 jugadas';
+      } else if (status.reason === 'insufficient') {
+        this.statusText.textContent = 'Tablas por material insuficiente';
+      }
+    } else {
+      const turnLabel = status.turn === WHITE ? 'Blancas' : 'Negras';
+      if (status.inCheck) {
+        this.statusBanner.classList.add('check');
+        this.statusText.textContent = `¡Jaque! Turno de las ${turnLabel}`;
+      } else {
+        this.statusText.textContent = `Turno de las ${turnLabel}`;
+      }
+    }
+  }
+
+  _renderHistory() {
+    const history = this.engine.history;
+    this.moveCountEl.textContent = String(history.length);
+
+    if (history.length === 0) {
+      this.moveHistoryEl.innerHTML = '<p class="empty-history">Haz tu primera jugada para comenzar.</p>';
+      return;
+    }
+
+    this.moveHistoryEl.innerHTML = '';
+    for (let i = 0; i < history.length; i += 2) {
+      const moveNum = document.createElement('div');
+      moveNum.className = 'move-num';
+      moveNum.textContent = `${i / 2 + 1}.`;
+      this.moveHistoryEl.appendChild(moveNum);
+
+      const whiteMove = document.createElement('div');
+      whiteMove.className = `move-cell${i === history.length - 1 ? ' latest' : ''}`;
+      whiteMove.textContent = history[i].san;
+      this.moveHistoryEl.appendChild(whiteMove);
+
+      const blackMove = document.createElement('div');
+      if (history[i + 1]) {
+        blackMove.className = `move-cell${i + 1 === history.length - 1 ? ' latest' : ''}`;
+        blackMove.textContent = history[i + 1].san;
+      }
+      this.moveHistoryEl.appendChild(blackMove);
+    }
+
+    this.moveHistoryEl.scrollTop = this.moveHistoryEl.scrollHeight;
+  }
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  window.chessApp = new ChessApp();
+});

@@ -17,6 +17,9 @@
         </div>
       </div>
       <div class="topbar-actions">
+        <button id="btn-eval" class="btn btn-ghost" type="button" title="Mostrar/Ocultar barra de evaluación (E)" aria-pressed="true">
+          📊 Eval
+        </button>
         <button id="btn-sound" class="btn btn-ghost" type="button" title="Activar/Desactivar sonido">
           🔊 Sonido
         </button>
@@ -37,8 +40,14 @@
           <div class="captured-row" id="top-captured"></div>
         </div>
 
-        <div class="board-wrapper">
-          <div id="chessboard" class="chessboard" role="grid" aria-label="Tablero de ajedrez"></div>
+        <div class="board-area" id="board-area">
+          <div id="eval-bar" class="eval-bar" role="meter" aria-label="Evaluación de la posición" aria-valuemin="-10" aria-valuemax="10" aria-valuenow="0">
+            <div id="eval-fill" class="eval-fill" style="height: 50%;"></div>
+            <span id="eval-label" class="eval-label">0.0</span>
+          </div>
+          <div class="board-wrapper">
+            <div id="chessboard" class="chessboard" role="grid" aria-label="Tablero de ajedrez"></div>
+          </div>
         </div>
 
         <div class="player-bar" id="bottom-player-bar">

@@ -169,6 +169,78 @@ body {
   margin-left: 6px;
 }
 
+.board-area {
+  display: grid;
+  grid-template-columns: 26px 1fr;
+  gap: 10px;
+  align-items: stretch;
+  width: 100%;
+}
+
+.board-area.eval-hidden {
+  grid-template-columns: 1fr;
+}
+
+.eval-bar {
+  position: relative;
+  width: 26px;
+  background: #1a1f2c;
+  border: 2px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  user-select: none;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+}
+
+.eval-bar.flipped {
+  justify-content: flex-start;
+}
+
+.eval-fill {
+  width: 100%;
+  background: #f1f5f9;
+  transition: height 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.eval-label {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  padding: 3px 1px;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+  bottom: 5px;
+  color: #0f172a;
+}
+
+.eval-bar.black-adv .eval-label {
+  bottom: auto;
+  top: 5px;
+  color: #f8fafc;
+}
+
+.eval-bar.flipped .eval-label {
+  bottom: auto;
+  top: 5px;
+}
+
+.eval-bar.flipped.black-adv .eval-label {
+  top: auto;
+  bottom: 5px;
+}
+
+.btn-ghost.active {
+  border-color: var(--accent);
+  color: #c7d2fe;
+}
+
 .board-wrapper {
   width: 100%;
   aspect-ratio: 1 / 1;

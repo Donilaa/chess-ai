@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { ChessEngine, INITIAL_FEN, squareToCoords, WHITE, BLACK, QUEEN } from './chess-engine.js';
-import { chooseBestMove } from './chess-ai.js';
+import { chooseBestMove, evaluatePosition } from './chess-ai.js';
 
 function perft(engine, depth) {
   if (depth === 0) return 1;
@@ -99,5 +99,14 @@ const mateMove = chooseBestMove(guaranteedMateFEN, 'medium');
 const mateCheck = new ChessEngine(guaranteedMateFEN);
 mateCheck.makeMove(mateMove);
 assert.equal(mateCheck.getGameStatus().reason, 'checkmate', 'AI should find mate in 1 (Re8#)');
+
+console.log('Testing evaluatePosition...');
+const startEval = evaluatePosition(INITIAL_FEN, 2);
+assert.equal(startEval.mateIn, null);
+assert.ok(Math.abs(startEval.scoreCp) < 100, 'Starting position should be near equal');
+
+const whiteMateEval = evaluatePosition(guaranteedMateFEN, 2);
+assert.equal(whiteMateEval.mateIn, 1, 'Should detect mate in 1 for White');
+assert.ok(whiteMateEval.scoreCp > 90000);
 
 console.log('ALL TESTS PASSED!');

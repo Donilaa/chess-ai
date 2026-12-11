@@ -9,7 +9,7 @@ import {
   KING,
   coordsToSquare
 } from './chess-engine.js';
-import { chooseBestMove } from './chess-ai.js';
+import { chooseBestMove, evaluatePosition } from './chess-ai.js';
 import { getPieceSVG } from './pieces.js';
 
 const FILES = 'abcdefgh';
@@ -27,6 +27,9 @@ class ChessApp {
     this.legalMovesFromSelected = [];
     this.pendingPromotion = null;
     this.soundEnabled = true;
+    this.showEval = true;
+    this.currentEval = { scoreCp: 0, mateIn: null };
+    this.evalRequestId = 0;
     this.aiThinking = false;
     this.aiRequestId = 0;
 
@@ -35,6 +38,7 @@ class ChessApp {
     this._bindElements();
     this._bindEvents();
     this.render();
+    this._requestEval();
   }
 
   _initWorker() {
@@ -42,12 +46,28 @@ class ChessApp {
       try {
         this.worker = new Worker('./ai-worker.js', { type: 'module' });
         this.worker.addEventListener('message', (e) => {
-          const { id, move, error } = e.data;
-          if (id !== this.aiRequestId) return; // Stale response after new game/undo
-          this.aiThinking = false;
+          const { id, type = 'move', move, evaluation, error } = e.data;
           if (error) {
             console.error('AI worker error:', error);
-          } else if (move) {
+            if (type === 'move' && id === this.aiRequestId) {
+              this.aiThinking = false;
+              this.render();
+            }
+            return;
+          }
+
+          if (type === 'eval') {
+            if (id !== this.evalRequestId) return;
+            if (evaluation) {
+              this.currentEval = evaluation;
+              this._renderEvalBar();
+            }
+            return;
+          }
+
+          if (id !== this.aiRequestId) return; // Stale response after new game/undo
+          this.aiThinking = false;
+          if (move) {
             this._executeMove(move);
           }
           this.render();
@@ -90,6 +110,11 @@ class ChessApp {
     this.btnUndo = document.getElementById('btn-undo');
     this.btnFlip = document.getElementById('btn-flip');
     this.btnSound = document.getElementById('btn-sound');
+    this.btnEval = document.getElementById('btn-eval');
+    this.boardArea = document.getElementById('board-area');
+    this.evalBar = document.getElementById('eval-bar');
+    this.evalFill = document.getElementById('eval-fill');
+    this.evalLabel = document.getElementById('eval-label');
   }
 
   _bindEvents() {
@@ -123,6 +148,8 @@ class ChessApp {
       this.btnSound.textContent = this.soundEnabled ? '🔊 Sonido' : '🔇 Silencio';
     });
 
+    this.btnEval.addEventListener('click', () => this._toggleEvalBar());
+
     document.addEventListener('keydown', (e) => {
       if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
       if (e.key.toLowerCase() === 'f') {
@@ -130,6 +157,8 @@ class ChessApp {
         this.render();
       } else if (e.key.toLowerCase() === 'z') {
         this.undo();
+      } else if (e.key.toLowerCase() === 'e') {
+        this._toggleEvalBar();
       }
     });
   }
@@ -143,6 +172,7 @@ class ChessApp {
     this.pendingPromotion = null;
     this.promoModal.classList.add('hidden');
     this.render();
+    this._requestEval();
     this._maybeTriggerAI();
   }
 
@@ -167,6 +197,7 @@ class ChessApp {
     this.selectedSquare = null;
     this.legalMovesFromSelected = [];
     this.render();
+    this._requestEval();
     this._maybeTriggerAI();
   }
 
@@ -259,6 +290,7 @@ class ChessApp {
       this._playSound('move');
     }
 
+    this._requestEval();
     return true;
   }
 
@@ -338,7 +370,68 @@ class ChessApp {
     this._renderPlayerBars();
     this._renderStatus();
     this._renderHistory();
+    this._renderEvalBar();
     this.btnUndo.disabled = this.engine.history.length === 0;
+  }
+
+  _toggleEvalBar() {
+    this.showEval = !this.showEval;
+    this.evalBar.classList.toggle('hidden', !this.showEval);
+    this.boardArea.classList.toggle('eval-hidden', !this.showEval);
+    this.btnEval.setAttribute('aria-pressed', String(this.showEval));
+    this.btnEval.classList.toggle('active', this.showEval);
+    this.btnEval.textContent = this.showEval ? '📊 Eval' : '📊 Eval (Off)';
+    if (this.showEval) {
+      this._requestEval();
+    }
+  }
+
+  _requestEval() {
+    if (!this.showEval) return;
+    const reqId = ++this.evalRequestId;
+    const fen = this.engine.toFEN();
+
+    if (this.worker) {
+      this.worker.postMessage({ id: reqId, type: 'eval', fen, depth: 2 });
+    } else {
+      setTimeout(() => {
+        if (reqId !== this.evalRequestId) return;
+        this.currentEval = evaluatePosition(fen, 2);
+        this._renderEvalBar();
+      }, 10);
+    }
+  }
+
+  _renderEvalBar() {
+    if (!this.showEval) return;
+    const { scoreCp, mateIn } = this.currentEval;
+
+    let whitePct = 50;
+    let label = '0.0';
+
+    if (mateIn !== null) {
+      whitePct = scoreCp >= 0 ? 100 : 0;
+      if (mateIn === 0) {
+        label = '#';
+      } else {
+        label = `M${Math.abs(mateIn)}`;
+      }
+    } else {
+      const tanhLike = 2 / (1 + Math.exp(-0.0038 * scoreCp)) - 1;
+      whitePct = Math.min(97, Math.max(3, 50 + 50 * tanhLike));
+      const pawns = scoreCp / 100;
+      if (Math.abs(pawns) < 0.05) {
+        label = '0.0';
+      } else {
+        label = `${pawns > 0 ? '+' : ''}${pawns.toFixed(1)}`;
+      }
+    }
+
+    this.evalFill.style.height = `${whitePct.toFixed(1)}%`;
+    this.evalLabel.textContent = label;
+    this.evalBar.classList.toggle('flipped', this.flipped);
+    this.evalBar.classList.toggle('black-adv', scoreCp < 0);
+    this.evalBar.setAttribute('aria-valuenow', (scoreCp / 100).toFixed(1));
   }
 
   _renderBoard() {

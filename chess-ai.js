@@ -251,3 +251,32 @@ export function chooseBestMove(fen, difficulty = 'medium') {
 
   return bestMove;
 }
+
+/**
+ * Evaluate a FEN position from White's perspective using Negamax + Quiescence.
+ * Returns { scoreCp, mateIn } where mateIn > 0 means White mates, mateIn < 0 means Black mates.
+ */
+export function evaluatePosition(fen, depth = 2) {
+  const engine = new ChessEngine(fen);
+  const status = engine.getGameStatus();
+  if (status.over) {
+    if (status.reason === 'checkmate') {
+      return { scoreCp: status.winner === WHITE ? MATE_SCORE : -MATE_SCORE, mateIn: status.winner === WHITE ? 0 : -0 };
+    }
+    return { scoreCp: 0, mateIn: null };
+  }
+
+  const rawScore = negamax(engine, depth, -Infinity, Infinity, 0);
+  const whiteScore = engine.turn === WHITE ? rawScore : -rawScore;
+
+  if (Math.abs(whiteScore) >= MATE_SCORE - 100) {
+    const plies = MATE_SCORE - Math.abs(whiteScore);
+    const movesToMate = Math.max(1, Math.ceil(plies / 2));
+    return {
+      scoreCp: whiteScore,
+      mateIn: whiteScore > 0 ? movesToMate : -movesToMate
+    };
+  }
+
+  return { scoreCp: whiteScore, mateIn: null };
+}
